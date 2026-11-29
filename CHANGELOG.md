@@ -4,7 +4,7 @@ This page records what changed in each version of Formiga Home. Each version's s
 its release notes: `.github/workflows/release.yml` publishes it alongside the downloads when the
 version is tagged.
 
-## 0.69.1 (2026-11-27)
+## 0.69.1 (2026-11-29)
 
 Built on Formiga Desktop 0.69.1, reading household version 14 and travel version 8, so it opens
 every home it opened before, and from 0.69.1 one with a resident wearing the new anatomy or
