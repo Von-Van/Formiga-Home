@@ -5,6 +5,7 @@
 use super::{Act, somewhere_to_sit, subject, suits, toy_like, wearable};
 use crate::body::Body;
 use crate::catalog::{self, Family, Use};
+use crate::feelings::Standings;
 use crate::house::{At, House};
 use crate::household::{Household, Id, Resident};
 use crate::path::Floor;
@@ -125,10 +126,12 @@ pub fn choices(
     };
     let character = &resident.character;
     let visiting = household.is_visitor(id);
+    // Whoever else it could do something with: not somebody it is shy of, cross with or keeps
+    // apart from.
     let others: Vec<Id> = present
         .iter()
         .copied()
-        .filter(|other| *other != id)
+        .filter(|other| *other != id && !snapshot.keeps_off(id, *other))
         .collect();
     let mut acts = Vec::new();
     match target {
@@ -241,9 +244,16 @@ pub fn choices(
             let bond = household.bond(id, other);
             let family = household.family(id, other);
             acts.push(Act::Greet(other));
+            // Shy of the other, cross with it, or keeping apart from it, a hello is all it can
+            // be asked; and nobody is asked to sit or hug beside somebody there is something
+            // between.
+            if household.snapshot.keeps_off(id, other) {
+                return acts;
+            }
+            let uneasy = household.snapshot.uneasy(id, other);
             // Somewhere to sit for each of them.
             let sits = |who: &Resident| somewhere_to_sit(Body::of(who.genome()), house);
-            if sits(resident) && household.resident(other).is_some_and(sits) {
+            if !uneasy && sits(resident) && household.resident(other).is_some_and(sits) {
                 acts.push(Act::SitTogether(other));
             }
             if character.playful() {
@@ -256,7 +266,7 @@ pub fn choices(
             if character.hugs() || family || little {
                 acts.push(Act::Comfort(other));
             }
-            if character.hugs() && (bond.warmth >= Band::Medium || family) {
+            if character.hugs() && (bond.warmth >= Band::Medium || family) && !uneasy {
                 acts.push(Act::Hug(other));
             }
         }

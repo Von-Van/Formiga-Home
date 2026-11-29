@@ -2,6 +2,7 @@
 //! how it gets on with the others, read once from the snapshot Desktop sent.
 
 use crate::character::Character;
+use crate::feelings::Standings;
 use formiga_art::AccessoryArt;
 use formiga_core::{AppearanceGenome, Creature};
 use formiga_home_contract::{DisplayId, HomeSnapshot, HomeState};
@@ -56,7 +57,8 @@ impl Bond {
         friction: Band::None,
     };
 
-    /// Close enough to seek each other out.
+    /// Close enough to seek each other out, by the bands alone: the test for a household from a
+    /// Desktop that writes no standings.
     pub fn close(&self) -> bool {
         self.warmth >= Band::High && self.friction <= Band::Low
     }
@@ -160,6 +162,18 @@ impl Household {
                 playfulness: pair.playfulness,
                 friction: pair.avoidance,
             })
+    }
+
+    /// Whether `a` and `b` are close enough to seek each other out: warm, with nothing between
+    /// them just now. Desktop's word for the pair decides what is between them where it wrote
+    /// one; a household from an older Desktop falls back on the bands.
+    pub fn close(&self, a: Id, b: Id) -> bool {
+        let bond = self.bond(a, b);
+        let between = match self.snapshot.standing_of(a, b) {
+            Some(_) => self.snapshot.uneasy(a, b),
+            None => !bond.close() || self.snapshot.uneasy(a, b),
+        };
+        bond.warmth >= Band::High && !between
     }
 
     /// Whether one is the other's little one, or its adult: family, whatever the bond says.

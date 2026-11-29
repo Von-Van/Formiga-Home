@@ -189,6 +189,8 @@ const SPIN_TURN: f32 = 0.22;
 /// How long a walker's feet have to carry it a new way before it is drawn turned that way, in
 /// seconds: as on Desktop, so a step or two round a corner of a path is not a spin.
 const TURN_SECS: f32 = 0.15;
+/// A step too small to take: well under the tenth of a tile the front door is reached within.
+const HAIR: f32 = 0.08;
 
 pub struct Actor {
     pub id: Id,
@@ -318,6 +320,16 @@ impl Actor {
     pub fn walk(&mut self, waypoints: impl IntoIterator<Item = (f32, f32)>) {
         self.path.clear();
         self.path.extend(waypoints);
+        // A step of a few hundredths of a tile, to the middle of the tile it already stands on,
+        // is not taken: walked, it would be over before the first stride showed, and it would
+        // slide there instead.
+        while self.on_piece.is_none()
+            && self.path.front().is_some_and(|&(x, y)| {
+                (x - self.pos.0).powi(2) + (y - self.pos.1).powi(2) < HAIR * HAIR
+            })
+        {
+            self.path.pop_front();
+        }
         self.leg_from = self.pos;
         self.up = None;
         self.down = self.on_piece.map(|piece| Climb {

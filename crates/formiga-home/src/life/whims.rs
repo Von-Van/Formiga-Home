@@ -9,6 +9,7 @@ use super::{
 };
 use crate::body::Body;
 use crate::catalog::{self, Family, Use};
+use crate::feelings::Standings;
 use crate::house::House;
 use crate::household::{Household, Id, Resident};
 use crate::placement;
@@ -60,6 +61,7 @@ impl Life {
         let (room, leaving) = self.which_room(house, index);
         options.extend(self.look_round(house, index, room, leaving));
         keep_to_room(house, room, &mut options);
+        self.keep_distance(snapshot, house, index, &mut options);
         self.wait_for_others_elsewhere(house, index, room, &mut options);
         let body = self.actors[index].body();
         options.retain(|(act, _)| suits(body, house, act));
@@ -498,10 +500,10 @@ fn play_whims(choosing: &Choosing, prospect: &Prospect, options: &mut Vec<(Act, 
         options.push((Act::Play(uid), 1.0 * mine));
         for other in &choosing.others {
             let bond = household.bond(resident.id, *other);
-            if character.playful() && bond.friction < Band::High {
+            if character.playful() && game_with(household, resident.id, *other) {
                 options.push((
                     Act::PlayWith(uid, *other),
-                    0.6 + band(bond.playfulness) * 0.6,
+                    (0.6 + band(bond.playfulness) * 0.6) * contest(household, resident.id, *other),
                 ));
             }
         }
@@ -518,10 +520,12 @@ fn play_whims(choosing: &Choosing, prospect: &Prospect, options: &mut Vec<(Act, 
         options.push((Act::PutOnShow(uid), keen * mine));
         for other in &choosing.others {
             let bond = household.bond(resident.id, *other);
-            if bond.friction < Band::High {
+            if game_with(household, resident.id, *other) {
                 options.push((
                     Act::PutOnShowFor(uid, *other),
-                    keen * (0.5 + band(bond.playfulness) * 0.6) * mine,
+                    keen * (0.5 + band(bond.playfulness) * 0.6)
+                        * mine
+                        * contest(household, resident.id, *other),
                 ));
             }
         }
@@ -548,7 +552,7 @@ fn found_by_friend(choosing: &Choosing, thing: &DisplayItem) -> bool {
         finder == resident.name
             || household
                 .everyone()
-                .any(|other| other.name == finder && household.bond(resident.id, other.id).close())
+                .any(|other| other.name == finder && household.close(resident.id, other.id))
     })
 }
 
@@ -562,8 +566,13 @@ fn show_off_whims(
     mine: f32,
     options: &mut Vec<(Act, f32)>,
 ) {
+    let household = choosing.household;
+    let id = choosing.resident.id;
     for other in &choosing.others {
-        let audience = if choosing.household.is_visitor(*other) {
+        if household.snapshot.keeps_off(id, *other) || household.snapshot.keeps_off(*other, id) {
+            continue;
+        }
+        let audience = if household.is_visitor(*other) {
             2.2
         } else {
             1.0
@@ -575,7 +584,30 @@ fn show_off_whims(
         } else {
             1.1
         };
+        // A show-off shows its best to a rival first.
+        let prize = prize * contest(household, id, *other);
         options.push((Act::ShowTo(item.clone(), *other), audience * prize * mine));
+    }
+}
+
+/// Whether `id` would get up a game with `other`, or put on a show for it: never where either
+/// would rather not have the other's company, and not where there is something between the two,
+/// unless that something is a rivalry, which is what a game is for. A household from a Desktop
+/// that writes no standings goes by how much the two avoid each other.
+fn game_with(household: &Household, id: Id, other: Id) -> bool {
+    let snapshot = &household.snapshot;
+    if snapshot.keeps_off(id, other) || snapshot.keeps_off(other, id) {
+        return false;
+    }
+    snapshot.rivals(id, other) || !snapshot.uneasy(id, other)
+}
+
+/// How much more a game or a show appeals with `other`: rivals never pass up a contest.
+fn contest(household: &Household, id: Id, other: Id) -> f32 {
+    if household.snapshot.rivals(id, other) {
+        1.8
+    } else {
+        1.0
     }
 }
 
@@ -589,14 +621,24 @@ fn company_whims(choosing: &Choosing, other: Id, options: &mut Vec<(Act, f32)>) 
     let character = &resident.character;
     let bond = household.bond(id, other);
     let family = household.family(id, other);
-    let seek = if bond.close() {
+    let snapshot = &household.snapshot;
+    // Nothing at all with somebody it is shy of or cross with, or keeps apart from: a wary one
+    // keeps its distance, and a cross one has no wish for the other's company.
+    if snapshot.keeps_off(id, other) {
+        return;
+    }
+    let seek = if household.close(id, other) {
         1.6
     } else if family {
         1.3
     } else {
         1.0
     };
-    let shy = if bond.friction >= Band::High {
+    let uneasy = snapshot.uneasy(id, other);
+    let rivals = snapshot.rivals(id, other);
+    // Something between the two other than a rivalry, or the other feeling something about it,
+    // and it seeks the other's company less; it may still try, and be turned down.
+    let shy = if snapshot.keeps_off(other, id) || (uneasy && !rivals) {
         0.3
     } else {
         1.0
@@ -609,13 +651,16 @@ fn company_whims(choosing: &Choosing, other: Id, options: &mut Vec<(Act, f32)>) 
     };
     let weight = seek * shy * company;
     options.push((Act::Greet(other), 0.5 * weight));
-    if character.hugs() && (bond.warmth >= Band::Medium || family) {
+    // Nobody pairs up for a hug or a seat with somebody there is something between.
+    if character.hugs() && (bond.warmth >= Band::Medium || family) && !uneasy {
         options.push((Act::Hug(other), 0.9 * weight));
     }
-    if character.playful() {
+    // Rivals make a contest of a game, and get one up often.
+    if character.playful() && (!uneasy || rivals) {
+        let contest = if rivals { 1.8 } else { 1.0 };
         options.push((
             Act::PlayTogether(other),
-            (0.5 + band(bond.playfulness) * 0.6) * weight,
+            (0.5 + band(bond.playfulness) * 0.6) * weight * contest,
         ));
     }
     if character.teases() {
@@ -623,7 +668,7 @@ fn company_whims(choosing: &Choosing, other: Id, options: &mut Vec<(Act, f32)>) 
     }
     let little = household.resident(other).is_some_and(|r| r.is_little());
     let guards = character.kind == TemperamentKind::Guardian || household.family(id, other);
-    if little && !resident.is_little() && guards {
+    if little && !resident.is_little() && guards && !uneasy {
         options.push((Act::Comfort(other), 1.0 * weight));
     }
     // A seat together, if the other can get up onto one of them too.
@@ -634,7 +679,7 @@ fn company_whims(choosing: &Choosing, other: Id, options: &mut Vec<(Act, f32)>) 
             .iter()
             .any(|seat| body.settles_on_placed(choosing.house, seat.piece))
     });
-    if !character.keeps_apart() && choosing.seats.len() >= 2 && their_seat {
+    if !character.keeps_apart() && choosing.seats.len() >= 2 && their_seat && !uneasy {
         options.push((Act::SitTogether(other), 0.8 * weight));
     }
 }
