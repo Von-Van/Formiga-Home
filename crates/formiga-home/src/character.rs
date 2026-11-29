@@ -9,7 +9,7 @@
 
 use formiga_art::ExpressionKind;
 use formiga_core::{Axes, Habit, TemperamentKind};
-use formiga_travel::{TravelRole, Traveler};
+use formiga_travel::{Trait, TravelRole, Traveler};
 
 /// One of the things a resident can feel like.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -35,6 +35,9 @@ pub struct Character {
     pub pace: f32,
     pub habits: Vec<Habit>,
     pub little: bool,
+    /// Minds its best friend's other company: jealous, clingy or after attention by nature, or
+    /// very affectionate and feisty with it, as Desktop reads it.
+    pub jealous: bool,
 }
 
 impl Character {
@@ -49,6 +52,13 @@ impl Character {
                 .map(|habit| Habit::from(*habit))
                 .collect(),
             little: matches!(traveler.role, TravelRole::Mini { .. }),
+            jealous: traveler
+                .character
+                .trait_ids
+                .iter()
+                .any(|t| matches!(t, Trait::Jealous | Trait::Clingy | Trait::AttentionSeeking))
+                || (traveler.character.axes.affection >= 0.78
+                    && traveler.character.axes.feistiness >= 0.6),
         }
     }
 
@@ -159,6 +169,14 @@ impl Character {
             self.kind,
             TemperamentKind::Wallflower | TemperamentKind::Grump
         ) || self.axes.social < 0.3
+    }
+
+    /// Takes a friend's part by drawing itself up at whoever upset it, rather than going to the
+    /// friend with its paws out: a guardian, a feisty one, or a bold and fairly feisty one.
+    pub fn stands_up_for_friends(&self) -> bool {
+        self.kind == TemperamentKind::Guardian
+            || self.axes.feistiness >= 0.6
+            || (self.axes.boldness >= 0.65 && self.axes.feistiness >= 0.45)
     }
 
     /// Picks on others for fun.
