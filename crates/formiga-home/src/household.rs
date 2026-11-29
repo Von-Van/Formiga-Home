@@ -278,4 +278,34 @@ mod tests {
         assert!(drawn.canvas.alpha_bounds().is_some());
         assert_ne!(drawn.canvas, instead.canvas);
     }
+
+    /// A newer Desktop may write a word for a pair that this build does not know, one-sided and
+    /// naming who feels it. The house still opens, and the word is read as no particular
+    /// standing: the two are neither kept apart nor taken for friends on its account.
+    #[test]
+    fn a_standing_word_from_a_newer_desktop_still_opens_the_house() {
+        use crate::feelings::Standings;
+        let snapshot = sample::snapshot();
+        let keeper = snapshot.residents[0].id.0;
+        let little = snapshot.residents[1].id.0;
+        // Ids are written as Desktop writes them.
+        let id = |id: Id| serde_json::to_value(formiga_travel::TravelerId(id)).unwrap();
+        let (a, b) = (id(keeper.min(little)), id(keeper.max(little)));
+        let mut document = serde_json::to_value(&snapshot).unwrap();
+        let standings = document["standings"].as_array_mut().unwrap();
+        standings.retain(|pair| (&pair["a"], &pair["b"]) != (&a, &b));
+        standings.push(serde_json::json!({
+            "a": a,
+            "b": b,
+            "standing": "sulks_at",
+            "felt_by": id(little),
+        }));
+        let bytes = serde_json::to_vec(&document).unwrap();
+        let read: HomeSnapshot =
+            formiga_home_contract::decode(&bytes).expect("an unknown word refused the household");
+        let household = Household::new(read).unwrap();
+        assert_eq!(household.snapshot.standing_of(keeper, little), None);
+        assert!(!household.snapshot.keeps_off(little, keeper));
+        assert!(!household.snapshot.uneasy(keeper, little));
+    }
 }
