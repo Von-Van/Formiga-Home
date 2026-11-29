@@ -282,7 +282,7 @@ pub fn pose(household: &Household, house: &House, reduce_motion: bool) -> Vec<Ac
 pub fn poses(household: &Household) -> formiga_art::Canvas {
     use formiga_art::{BodyClip, Canvas};
     use formiga_core::Gesture;
-    let clips: [BodyClip; 17] = [
+    let clips: [BodyClip; 25] = [
         ActionKind::Idle.into(),
         // Walking: facing the screen, side-on and away, as a body that turns is seen going down
         // the screen, along it and up it. One that does not turn walks facing the screen in all
@@ -303,6 +303,16 @@ pub fn poses(household: &Household) -> formiga_art::Canvas {
         Gesture::Watch.into(),
         Gesture::Cheer.into(),
         Gesture::Crouch.into(),
+        // How the household shows how it gets on: shy, cross, standing up for a friend,
+        // comforting one, meeting again and squaring up.
+        Gesture::Cover.into(),
+        Gesture::Gasp.into(),
+        Gesture::Huff.into(),
+        Gesture::Stomp.into(),
+        Gesture::Reach.into(),
+        Gesture::Tend.into(),
+        Gesture::Bop.into(),
+        Gesture::Strut.into(),
     ];
     let cell = (52, 56);
     let mut sheet = Canvas::new(
