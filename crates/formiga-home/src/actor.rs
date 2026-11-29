@@ -38,6 +38,17 @@ pub struct Pose {
     /// What it says, in a bubble over its head, if its sign says less than it means to, and how
     /// long after the pose begins: an answer waits for what it answers.
     pub say: Option<(Saying, f32)>,
+    /// What it goes on to, `after` seconds in: the second half of one of Desktop's two-step
+    /// moments, a look at what happened and then a stamp of the foot.
+    pub then: Option<Then>,
+}
+
+/// The second step of a pose: its clip and face from `after` seconds in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Then {
+    pub after: f32,
+    pub clip: BodyClip,
+    pub expression: ExpressionKind,
 }
 
 /// What a resident has in its paws while it holds a pose.
@@ -69,6 +80,19 @@ impl Pose {
             spin: false,
             hold: Hold::Clip,
             say: None,
+            then: None,
+        }
+    }
+
+    /// Goes on to `clip`, with `expression`, `after` seconds in.
+    pub fn then(self, after: f32, clip: impl Into<BodyClip>, expression: ExpressionKind) -> Self {
+        Self {
+            then: Some(Then {
+                after,
+                clip: clip.into(),
+                expression,
+            }),
+            ..self
         }
     }
 
@@ -542,20 +566,23 @@ impl Actor {
         } else {
             let pose = self.pose;
             let breathing = now + self.blink.1;
+            // Into its second step, the second step's clip from its own first frame; with motion
+            // reduced, a cut to it.
+            let (clip, expression, into) = match pose.then {
+                Some(then) if elapsed >= then.after => {
+                    (then.clip, then.expression, elapsed - then.after)
+                }
+                _ => (pose.clip, pose.expression, elapsed),
+            };
             let frame = if pose.held {
                 0
-            } else if pose.clip == BodyClip::Action(ActionKind::Idle) {
-                frame_of(pose.clip, breathing, still)
+            } else if clip == BodyClip::Action(ActionKind::Idle) {
+                frame_of(clip, breathing, still)
             } else {
-                frame_of(pose.clip, elapsed, still)
+                frame_of(clip, into, still)
             };
             let turned = pose.spin && !still && (elapsed / SPIN_TURN) as i32 % 2 == 1;
-            (
-                pose.clip,
-                frame,
-                pose.expression,
-                self.facing_right ^ turned,
-            )
+            (clip, frame, expression, self.facing_right ^ turned)
         };
         let asleep = clip == BodyClip::Action(ActionKind::Sleep);
         let walking = self.walking();
