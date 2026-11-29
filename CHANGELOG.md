@@ -23,6 +23,10 @@ feeling something about another.
   rivals make a contest of a game; and two who keep apart are never put together, nor will a
   visitor move in with somebody it keeps apart from. Two with something between them are not
   paired up for a hug or a seat, however warm they are otherwise.
+- Bonds show as they do on Desktop 0.69.1: best friends apart a while meet again with a bounce
+  and a little dance; rivals square up, chins up and then down low; a friend standing by takes
+  the part of one who is teased, stamping a foot at the teaser or going to its friend with its
+  paws out; and a jealous one huffs at its best friend's other company.
 - A step of a few hundredths of a tile is no longer slid across instead of walked.
 
 ## 0.69.0 (2026-11-27)

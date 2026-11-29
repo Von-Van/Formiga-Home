@@ -50,6 +50,7 @@ const CROWDED: f32 = 1.6;
 
 mod act;
 mod choices;
+mod moments;
 mod poses;
 mod visitors;
 mod whims;
@@ -339,6 +340,13 @@ pub struct Life {
     /// How often each pair has spent time together, and how, since the house opened: two
     /// residents in turn, the lesser id first, each count no more than the contract keeps.
     together: BTreeMap<(Id, Id, Together), u8>,
+    /// When each pair was last together, the lesser id first: for whether they meet again as
+    /// best friends or rivals do after a while apart. Everyone living here was together when the
+    /// house opened; a visitor has not been with anyone yet.
+    met: BTreeMap<(Id, Id), f32>,
+    /// Whims of the moment, on a stream of their own as Desktop keeps them, so whether a friend
+    /// steps in leaves everyone's own whims as they were.
+    moment_dice: Dice,
     /// How dark it is at home.
     dark: f32,
     /// The hour at home, by its clock.
@@ -427,6 +435,14 @@ impl Life {
             known,
             novel: Vec::new(),
             together: BTreeMap::new(),
+            met: household
+                .residents
+                .iter()
+                .flat_map(|a| household.residents.iter().map(move |b| (a.id, b.id)))
+                .filter(|(a, b)| a < b)
+                .map(|pair| (pair, 0.0))
+                .collect(),
+            moment_dice: Dice::new(household.keeper().id ^ 0x6d6f_6d65_6e74),
             dark: 0.0,
             hour: 12.0,
             floor: None,
@@ -1679,12 +1695,22 @@ impl Life {
             Act::TryOn(item) if plan.part == Part::Leads => self.put_on(snapshot, index, item),
             act => self.take_in(house, index, act),
         }
-        let (pose, seconds) = match plan.part {
-            Part::Joins(leader) => (
+        let id = resident.id;
+        // Two meeting may greet each other as more than a hello: a reunion, or squaring up.
+        let met = match (&plan.act, plan.part) {
+            (Act::Greet(other), Part::Leads) => self.meeting(household, id, *other, now),
+            (Act::Greet(_), Part::Joins(leader)) => self.meeting(household, id, leader, now),
+            _ => None,
+        }
+        .and_then(moments::moment);
+        let (pose, seconds) = match (plan.part, met) {
+            (Part::Joins(_), Some((pose, _))) => (pose, f32::MAX),
+            (Part::Leads, Some(moment)) => moment,
+            (Part::Joins(leader), None) => (
                 joining_pose(household, resident, leader, &plan.act),
                 f32::MAX,
             ),
-            Part::Leads => {
+            (Part::Leads, None) => {
                 let dark = self.dark;
                 leading_pose(
                     snapshot,
@@ -1708,6 +1734,16 @@ impl Life {
                 until: now + seconds,
             },
         );
+        // Whoever else is about may show what they make of it.
+        if plan.part == Part::Leads {
+            match plan.act {
+                Act::Tease(other) => self.step_in(household, house, id, other, now),
+                Act::PlayTogether(other) | Act::PlayWith(_, other) => {
+                    self.envy(household, house, id, other, now);
+                }
+                _ => {}
+            }
+        }
     }
 
     /// What is in the paws for an act: a meal, a find taken down to play with, the ball off the
@@ -1838,6 +1874,12 @@ impl Life {
             return;
         };
         let id = self.minds[index].id;
+        if let Some(other) = plan.act.partner()
+            && plan.part == Part::Leads
+            && matches!(plan.stage, Stage::Doing { .. } | Stage::Prelude { .. })
+        {
+            self.met(id, other, now);
+        }
         let mind = &mut self.minds[index];
         if finished {
             let drive = plan.act.drive().index();
