@@ -1694,3 +1694,208 @@ fn a_seat_boxed_in_on_every_side_is_not_chosen() {
         }
     }
 }
+
+/// The sample household with the keeper and its little one standing as `standing` says, felt by
+/// `felt_by` where it is one-sided, and with what the little one feels about the keeper, as a
+/// Desktop of household version 14 writes them.
+fn standing(
+    standing: formiga_home_contract::HomeStanding,
+    felt_by_little: bool,
+    wariness: Band,
+    irritation: Band,
+) -> (Household, House, Id, Id) {
+    use formiga_home_contract::{Feeling, PairStanding};
+    let mut snapshot = sample::snapshot();
+    let keeper = snapshot.residents[0].id;
+    let little = snapshot.residents[1].id;
+    let (a, b) = (keeper.min(little), keeper.max(little));
+    snapshot.standings.retain(|pair| (pair.a, pair.b) != (a, b));
+    snapshot.standings.push(PairStanding {
+        a,
+        b,
+        standing,
+        felt_by: (felt_by_little && standing.one_sided()).then_some(little),
+    });
+    snapshot.feelings.clear();
+    if wariness.max(irritation) >= Band::Medium {
+        snapshot.feelings.push(Feeling {
+            who: little,
+            about: keeper,
+            wariness,
+            irritation,
+        });
+        snapshot.min_reader_version = 14;
+    }
+    let household = Household::new(snapshot).unwrap();
+    let layout = House::of(&show_house::lived_in(&household, "floor.boards", "wall.leafy").rooms);
+    (household, layout, keeper.0, little.0)
+}
+
+#[test]
+fn a_cross_one_turns_down_company_from_the_one_it_is_cross_with() {
+    use formiga_home_contract::HomeStanding;
+    let (household, layout, keeper, little) =
+        standing(HomeStanding::CrossWith, true, Band::None, Band::High);
+    let mut life = Life::new(&household, &layout);
+    life.ask(keeper, Act::Hug(little), 0.0);
+    let mut huffed = false;
+    let mut now = 0.0;
+    for _ in 0..80 {
+        now = run(&mut life, &household, &layout, now, 0.25);
+        assert!(
+            !matches!(life.current(keeper), Some((Act::Hug(_), _))),
+            "the hug went ahead"
+        );
+        huffed |= life.actor(little).unwrap().pose.clip == Gesture::Huff.into();
+    }
+    assert!(huffed, "the little one never huffed");
+    assert!(life.queue(keeper).is_empty(), "the hug was not turned down");
+    // Left to itself, it seeks none of the keeper's company either.
+    run_without_company(&household, &layout, little, keeper);
+}
+
+/// Left alone a good while, `who` never does anything together with `other`, either way round.
+fn run_without_company(household: &Household, layout: &House, who: Id, other: Id) {
+    let mut life = Life::new(household, layout);
+    let mut now = 0.0;
+    for _ in 0..300 {
+        now = run(&mut life, household, layout, now, 1.0);
+        for (one, two) in [(who, other), (other, who)] {
+            if let Some((act, _)) = life.current(one) {
+                assert!(
+                    act.partner() != Some(two)
+                        || life
+                            .minds
+                            .iter()
+                            .find(|mind| mind.id == two)
+                            .and_then(|mind| mind.plan.as_ref())
+                            .is_none_or(|plan| plan.part != Part::Joins(one)),
+                    "{one} and {two} were put together: {act:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_wary_one_keeps_its_distance_and_never_settles_beside_the_one_it_is_shy_of() {
+    use formiga_home_contract::HomeStanding;
+    let (household, layout, keeper, little) =
+        standing(HomeStanding::ShyOf, true, Band::High, Band::None);
+    assert!(household.snapshot.wary_of(little, keeper));
+    assert!(!household.snapshot.wary_of(keeper, little));
+    let mut life = Life::new(&household, &layout);
+    let mut now = 0.0;
+    let mut beside = 0;
+    for _ in 0..600 {
+        now = run(&mut life, &household, &layout, now, 0.5);
+        let (shy, other) = (life.actor(little).unwrap(), life.actor(keeper).unwrap());
+        let apart = ((shy.pos.0 - other.pos.0).powi(2) + (shy.pos.1 - other.pos.1).powi(2)).sqrt();
+        if shy.on_piece.is_some() && !shy.walking() && !other.walking() && apart < 1.0 {
+            beside += 1;
+        }
+    }
+    assert!(
+        beside <= 2,
+        "settled beside the one it is shy of {beside} times"
+    );
+    run_without_company(&household, &layout, little, keeper);
+    // Asked, it is offered no seat or hug beside the keeper, only a hello.
+    let target = crate::scene::Target::Resident(keeper);
+    let offered = choices(
+        &household,
+        &layout,
+        &household.snapshot,
+        &[keeper, little],
+        &[],
+        little,
+        &target,
+    );
+    assert_eq!(offered, vec![Act::Greet(keeper)]);
+}
+
+#[test]
+fn rivals_never_pass_up_a_game_and_never_take_a_seat_together() {
+    use formiga_home_contract::HomeStanding;
+    let (household, _, keeper, little) =
+        standing(HomeStanding::Rivals, false, Band::None, Band::Medium);
+    let snapshot = &household.snapshot;
+    assert!(snapshot.rivals(keeper, little) && snapshot.uneasy(keeper, little));
+    assert!(
+        !snapshot.keeps_off(little, keeper),
+        "rivals do not keep away"
+    );
+    for game in [
+        Act::PlayTogether(keeper),
+        Act::Greet(keeper),
+        Act::Tease(keeper),
+    ] {
+        assert!(!snapshot.turns_down(little, keeper, &game), "{game:?}");
+    }
+    for cozy in [
+        Act::Hug(keeper),
+        Act::SitTogether(keeper),
+        Act::Comfort(keeper),
+    ] {
+        assert!(snapshot.turns_down(little, keeper, &cozy), "{cozy:?}");
+    }
+    assert!(!household.close(keeper, little));
+}
+
+#[test]
+fn two_who_keep_apart_are_never_put_together() {
+    use formiga_home_contract::HomeStanding;
+    let (household, layout, keeper, little) =
+        standing(HomeStanding::KeepApart, false, Band::None, Band::None);
+    let snapshot = &household.snapshot;
+    assert!(snapshot.keeps_off(keeper, little) && snapshot.keeps_off(little, keeper));
+    for act in [
+        Act::Greet(keeper),
+        Act::PlayTogether(keeper),
+        Act::SitTogether(keeper),
+    ] {
+        assert!(snapshot.turns_down(little, keeper, &act), "{act:?}");
+    }
+    let life = Life::new(&household, &layout);
+    let (a, b) = (
+        life.actor(keeper).unwrap().pos,
+        life.actor(little).unwrap().pos,
+    );
+    assert!(
+        ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt() >= KEEP_DISTANCE - 0.01,
+        "they started beside each other"
+    );
+    run_without_company(&household, &layout, keeper, little);
+}
+
+#[test]
+fn a_standing_from_a_newer_desktop_is_no_particular_standing() {
+    use formiga_home_contract::HomeStanding;
+    let (household, _, keeper, little) =
+        standing(HomeStanding::Unknown, false, Band::None, Band::None);
+    assert_eq!(household.snapshot.standing_of(keeper, little), None);
+    assert!(!household.snapshot.uneasy(keeper, little));
+    assert!(!household.snapshot.keeps_off(little, keeper));
+}
+
+#[test]
+fn something_between_two_keeps_them_from_being_close_however_warm() {
+    use formiga_home_contract::HomeStanding;
+    let (mut household, _, keeper, little) =
+        standing(HomeStanding::BestFriends, false, Band::None, Band::None);
+    for pair in &mut household.snapshot.relationships {
+        pair.affinity = Band::High;
+        pair.avoidance = Band::None;
+    }
+    assert!(household.close(keeper, little));
+    let (mut household, _, keeper, little) =
+        standing(HomeStanding::Squabbles, false, Band::None, Band::None);
+    for pair in &mut household.snapshot.relationships {
+        pair.affinity = Band::High;
+        pair.avoidance = Band::None;
+    }
+    assert!(
+        !household.close(keeper, little),
+        "squabbling is no closeness"
+    );
+}

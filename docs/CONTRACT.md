@@ -39,7 +39,7 @@ only through the files in that directory:
 
 | File | Written by | What it is |
 | --- | --- | --- |
-| `snapshot.json` | Desktop | `HomeSnapshot`: the household, its residents, any visitors lent for the visit, their bonds, the village's keepers, everything the colony can show, and the owner's shared preferences |
+| `snapshot.json` | Desktop | `HomeSnapshot`: the household, its residents, any visitors lent for the visit, their bonds and how each pair stands, the village's keepers, everything the colony can show, and the owner's shared preferences |
 | `state.json` | Desktop | `HomeState`: every household's home as Desktop last accepted it |
 | `ack.json` | Home | `HomeAck`, written once: accepted, or refused as `UnsupportedVersion { reads }`, `Invalid` or `Busy` |
 | `result-state.json` | Home | `HomeResult`: every home, whole, as Home would have it. Written each time the owner leaves Arrange Mode, after every change, and again on leaving; the last one written is the answer |
@@ -273,6 +273,7 @@ one wrote.
 | 11 | Formiga Battle's keepsakes in the inventory, as a `battle_keepsake` source. An older reader reads the source as `unknown` and shows the keepsake on its card |
 | 12 | Desktop 0.68.0. No new fields: residents are written in travel version 6, so one sculpted in Formiga Farm is drawn as itself |
 | 13 | Desktop 0.69.1. No new fields: residents are written in travel version 7, so one generated or restyled with anatomy (antlers, ear tufts, a ruff, a brush or a plume) asks for a Home that reads it |
+| 14 | The snapshot's `standings`, Desktop's word for how each pair in the house stands (best friends, rivals, shy of, …), and its `feelings`, what one companion feels about another on its own account, wary or cross. A household with any feeling asks for a reader of version 14; one with none is read by every Home as before. Home reads a word it does not know as no particular standing |
 
 ## Finding Home
 

@@ -2,6 +2,7 @@
 //! and going next door.
 
 use super::*;
+use crate::feelings::Standings;
 
 impl HomeApp {
     /// Asking a visitor to stay over, while it is visiting and not staying already.
@@ -45,6 +46,15 @@ impl HomeApp {
         else {
             return;
         };
+        // Nobody would come to live with somebody it is shy of, cross with or keeps apart from,
+        // or who feels that way about it.
+        let snapshot = &self.household.snapshot;
+        if let Some(other) = self.household.residents.iter().find(|resident| {
+            snapshot.keeps_off(visitor, resident.id) || snapshot.keeps_off(resident.id, visitor)
+        }) {
+            self.say(format!("{name} would rather not live with {}.", other.name));
+            return;
+        }
         if !character.would_move_in(warmth) {
             self.say(format!("{name} is happy in their own house."));
             return;

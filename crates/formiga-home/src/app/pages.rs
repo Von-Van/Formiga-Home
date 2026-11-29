@@ -8,9 +8,10 @@ use super::lines;
 use super::notebook::{HAND, hand_job, ink, kicker};
 use super::*;
 use crate::art::{displays, shell};
+use crate::feelings::{self, Standings};
 use formiga_art::{BodyClip, CreatureRenderer, EyelidPose, FaceRenderState, GazeDirection};
 use formiga_core::ActionKind;
-use formiga_home_contract::DisplayItem;
+use formiga_home_contract::{DisplayItem, HomeStanding};
 
 /// How big a picture can be drawn inside `fit` points, whole screen pixels to each of its own,
 /// and never more than `most` of them.
@@ -502,9 +503,14 @@ impl HomeApp {
         let aside = if visitor && self.life.staying(id) {
             Some("staying over".to_owned())
         } else if visitor {
-            self.household
-                .friend_of(id)
-                .map(|friend| format!("{}'s friend", friend.name))
+            self.household.friend_of(id).map(|friend| {
+                let standing = self
+                    .household
+                    .snapshot
+                    .standing_of(friend.id, id)
+                    .map(|pair| pair.standing);
+                format!("{}'s {}", friend.name, feelings::friend_word(standing))
+            })
         } else if little {
             Some("little one".to_owned())
         } else {
@@ -590,6 +596,12 @@ impl HomeApp {
                         .color(ink::muted(dark)),
                 );
             }
+            for line in self.standings(id) {
+                lines::write(
+                    ui,
+                    egui::RichText::new(line).size(12.0).color(ink::muted(dark)),
+                );
+            }
             let queue = self.life.queue(id);
             if !queue.is_empty() {
                 lines::write(ui, hand_job("Asked", HAND, ink::forest(dark)));
@@ -615,6 +627,34 @@ impl HomeApp {
                 }
             }
         }
+    }
+
+    /// How whoever is chosen stands with the others in the house, in Desktop's words: what is
+    /// between them now first, as Desktop's notebook puts it first, then the rest in the
+    /// household's order, two who keep apart last. A few at most, to keep the note short.
+    pub(super) fn standings(&self, id: Id) -> Vec<String> {
+        let snapshot = &self.household.snapshot;
+        let Some(chosen) = self.household.resident(id) else {
+            return Vec::new();
+        };
+        let present = self.life.present();
+        let mut lines: Vec<(u8, String)> = self
+            .household
+            .everyone()
+            .filter(|other| other.id != id && present.contains(&other.id))
+            .filter_map(|other| {
+                let pair = snapshot.standing_of(id, other.id)?;
+                let rank = match pair.standing {
+                    HomeStanding::KeepApart => 2,
+                    standing if standing.uneasy() => 0,
+                    _ => 1,
+                };
+                let line = feelings::pair_line(&pair, (id, &chosen.name), (other.id, &other.name))?;
+                Some((rank, format!("{line}.")))
+            })
+            .collect();
+        lines.sort_by_key(|(rank, _)| *rank);
+        lines.into_iter().take(3).map(|(_, line)| line).collect()
     }
 
     /// What someone is doing, and in a house of rooms, in which: "in the nook".

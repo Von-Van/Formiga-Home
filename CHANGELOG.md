@@ -6,14 +6,24 @@ version is tagged.
 
 ## 0.69.1 (2026-11-27)
 
-Built on Formiga Desktop 0.69.1, reading household version 13 and travel version 7, so it opens
-every home it opened before, and from 0.69.1 one with a resident wearing the new anatomy.
+Built on Formiga Desktop 0.69.1, reading household version 14 and travel version 7, so it opens
+every home it opened before, and from 0.69.1 one with a resident wearing the new anatomy or
+feeling something about another.
 
 - A resident generated or restyled on Desktop 0.69.1 with antlers, ear tufts, a ruff, a brushy
   tail tip or a plume tail is at home wearing them. Home 0.69.0 says such a home is too new;
   homes without them open in either.
 - Residents are drawn with Desktop 0.69.1's art: what a resident wears sits where its turned body
   puts it.
+- The household gets on as it does on the desktop. Whoever is chosen says how it stands with the
+  others, in Desktop's words ("Pip is shy of Mochi", "Mochi and Biscuit are rivals"), and a
+  visitor is written down as its friend's best friend, playmate or rival.
+- A wary one keeps its distance from the one it is shy of, and never sits or naps beside it; a
+  cross one turns down company from the one it is cross with, with a huff and its back turned;
+  rivals make a contest of a game; and two who keep apart are never put together, nor will a
+  visitor move in with somebody it keeps apart from. Two with something between them are not
+  paired up for a hug or a seat, however warm they are otherwise.
+- A step of a few hundredths of a tile is no longer slid across instead of walked.
 
 ## 0.69.0 (2026-11-27)
 

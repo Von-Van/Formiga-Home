@@ -6,7 +6,10 @@
 //! drives, its temperament, its habits, what it has come to like, and how it gets on with whoever
 //! else is there. A lazybones finds the bed or sprawls on the rug, an explorer the newest and
 //! oddest thing on the shelf, a show-off someone to show it to; close friends seek each other out
-//! and a little one keeps near its adult. Nothing here is a chore and nothing goes wrong if the
+//! and a little one keeps near its adult. How each pair stands is Desktop's word for it: a wary
+//! one keeps its distance from the one it is shy of, a cross one turns down company from the one
+//! it is cross with, rivals make a contest of a game, and two who keep apart are never put
+//! together. Nothing here is a chore and nothing goes wrong if the
 //! owner does nothing at all.
 //!
 //! Visitors are friends Desktop has lent for the visit. They knock a little while after the house
@@ -20,6 +23,7 @@ use crate::art::cues::Cue;
 use crate::body::Body;
 use crate::catalog::{self, Use};
 use crate::character::Drive;
+use crate::feelings::Standings;
 use crate::house::{At, House};
 use crate::household::{Household, Id, Resident};
 use crate::keepsakes;
@@ -37,6 +41,12 @@ use formiga_home_contract::{
 use formiga_travel::{Band, Trait};
 use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
+
+/// How far, in tiles, a wary one would rather keep from the one it is shy of: nothing it does
+/// of its own accord is closer than this, if it can help it.
+const KEEP_DISTANCE: f32 = 2.5;
+/// How close the one it is shy of may settle before a wary one gets up and goes.
+const CROWDED: f32 = 1.6;
 
 mod act;
 mod choices;
@@ -344,7 +354,7 @@ impl Life {
     pub fn new(household: &Household, house: &House) -> Self {
         let floor = Floor::of(house);
         let reduce_motion = household.reduce_motion();
-        let mut taken: Vec<(i32, i32)> = Vec::new();
+        let mut taken: Vec<((i32, i32), Id)> = Vec::new();
         let mut actors = Vec::new();
         let mut minds = Vec::new();
         let first = &house.rooms[0];
@@ -355,14 +365,37 @@ impl Life {
                 i32::from(first.y) + (2.0 + dice.between(0.0, f32::from(first.depth) - 3.0)) as i32,
             );
             let mut tile = floor.nearest_open_in(wish, 0).unwrap_or(wish);
-            if taken.contains(&tile) {
+            if taken.iter().any(|(t, _)| *t == tile) {
                 tile = floor
                     .beside(tile.0 as u8, tile.1 as u8, 1, 1, (0, 1))
                     .into_iter()
-                    .find(|t| !taken.contains(t))
+                    .find(|t| !taken.iter().any(|(taken, _)| taken == t))
                     .unwrap_or(tile);
             }
-            taken.push(tile);
+            // Nobody starts beside somebody it is shy of or keeps apart from: the nearest open
+            // tile far enough from them, if the room has one.
+            let snapshot = &household.snapshot;
+            let kept = |tile: (i32, i32)| {
+                taken.iter().any(|((x, y), other)| {
+                    let apart = snapshot.wary_of(resident.id, *other)
+                        || snapshot.wary_of(*other, resident.id)
+                        || snapshot.keep_apart(resident.id, *other);
+                    apart
+                        && (((x - tile.0).pow(2) + (y - tile.1).pow(2)) as f32)
+                            < KEEP_DISTANCE.powi(2)
+                })
+            };
+            if kept(tile) {
+                let room = (first.x, first.y, first.width, first.depth);
+                let further = (0..room.2)
+                    .flat_map(|dx| (0..room.3).map(move |dy| (dx, dy)))
+                    .map(|(dx, dy)| (i32::from(room.0 + dx), i32::from(room.1 + dy)))
+                    .filter(|t| floor.open(t.0, t.1) && !kept(*t))
+                    .filter(|t| !taken.iter().any(|(taken, _)| taken == t))
+                    .min_by_key(|t| (t.0 - tile.0).pow(2) + (t.1 - tile.1).pow(2));
+                tile = further.unwrap_or(tile);
+            }
+            taken.push((tile, resident.id));
             let pos = (tile.0 as f32 + 0.5, tile.1 as f32 + 0.5);
             actors.push(Actor::new(resident, pos, reduce_motion));
             minds.push(Mind::new(
@@ -1070,6 +1103,12 @@ impl Life {
             Stage::Doing { until } => {
                 if plan.part == Part::Leads && now >= until {
                     self.end(index, now, true);
+                } else if plan.part == Part::Leads && !plan.asked && self.crowded(snapshot, index) {
+                    // Somebody it is shy of has come and settled close by: it starts, and goes.
+                    self.end(index, now, false);
+                    self.actors[index]
+                        .strike(Pose::new(Gesture::Gasp, ExpressionKind::Startled), now);
+                    self.minds[index].dawdle_until = now + 0.8;
                 }
             }
         }
@@ -1135,6 +1174,14 @@ impl Life {
                     .as_ref()
                     .is_some_and(|p| p.asked && p.part == Part::Leads)
         });
+        // Asked by somebody it is cross with, shy of or keeps apart from, it turns the company
+        // down, and the act is not done.
+        if let Some(o) = joining
+            && snapshot.turns_down(self.minds[o].id, id, &act)
+        {
+            self.turn_down(snapshot, index, o, now);
+            return;
+        }
         // Sitting or lying down together wants somewhere for each body: a seat is taken only if
         // whoever joins has another they can get up onto and fit, in the same bed to turn in
         // together. With none, it is not done.
@@ -1193,6 +1240,116 @@ impl Life {
                 face: Some((tile.0 as f32 + 0.5, tile.1 as f32 + 0.5)),
             });
         }
+    }
+
+    /// `o` turns down the company of whoever `index` is: a cross one with a huff and its back
+    /// turned, a wary one from behind its paws. Settled on something, it stays where it is and
+    /// only the asker is turned away; otherwise it leaves off what it was doing to say so. The
+    /// one turned down stands a moment before it thinks of something else.
+    fn turn_down(&mut self, snapshot: &HomeSnapshot, index: usize, o: usize, now: f32) {
+        let (asker, other) = (self.minds[index].id, self.minds[o].id);
+        let asker_at = self.actors[index].pos;
+        let settled = self.minds[o]
+            .plan
+            .as_ref()
+            .is_some_and(|plan| plan.seat.is_some());
+        if !settled {
+            self.end(o, now, false);
+            let wary = snapshot.wary_of(other, asker);
+            let actor = &mut self.actors[o];
+            actor.stop();
+            let at = actor.pos;
+            if wary {
+                actor.face_towards(asker_at);
+                actor.strike(Pose::new(Gesture::Cover, ExpressionKind::Worried), now);
+            } else {
+                actor.face_towards((2.0 * at.0 - asker_at.0, 2.0 * at.1 - asker_at.1));
+                actor.strike(
+                    Pose::new(Gesture::Huff, ExpressionKind::Grumpy).with_cue(Cue::Grumble),
+                    now,
+                );
+            }
+            let mind = &mut self.minds[o];
+            mind.dawdle_until = mind.dawdle_until.max(now + 2.5);
+        }
+        let other_at = self.actors[o].pos;
+        let actor = &mut self.actors[index];
+        actor.face_towards(other_at);
+        actor.strike(Pose::idle(ExpressionKind::Worried), now);
+        self.minds[index].dawdle_until = now + 1.5;
+    }
+
+    /// A wary one keeps its distance: nothing near whoever it is shy of or keeps apart from
+    /// appeals much, and it does not sit or lie down beside them at all.
+    fn keep_distance(
+        &self,
+        snapshot: &HomeSnapshot,
+        house: &House,
+        index: usize,
+        options: &mut Vec<(Act, f32)>,
+    ) {
+        let away = self.kept_from(snapshot, index);
+        if away.is_empty() {
+            return;
+        }
+        let near = |at: (f32, f32)| {
+            away.iter().any(|from| {
+                (from.0 - at.0).powi(2) + (from.1 - at.1).powi(2) < KEEP_DISTANCE.powi(2)
+            })
+        };
+        options.retain_mut(|(act, weight)| {
+            let at = match act {
+                Act::GoTo(x, y) | Act::Wander(x, y) => {
+                    Some((f32::from(*x) + 0.5, f32::from(*y) + 0.5))
+                }
+                _ => act
+                    .piece()
+                    .and_then(|uid| house.piece(uid))
+                    .map(|placed| placement::footprint(placed).centre()),
+            };
+            match at {
+                Some(at) if near(at) => {
+                    if act.settles() || matches!(act, Act::Sprawl(_) | Act::SitAt(_)) {
+                        return false;
+                    }
+                    *weight *= 0.2;
+                    true
+                }
+                _ => true,
+            }
+        });
+    }
+
+    /// Where everyone `index` keeps its distance from is, or is going: whoever it is shy of, and
+    /// whoever it keeps apart from.
+    fn kept_from(&self, snapshot: &HomeSnapshot, index: usize) -> Vec<(f32, f32)> {
+        let id = self.minds[index].id;
+        self.minds
+            .iter()
+            .zip(&self.actors)
+            .filter(|(mind, actor)| {
+                mind.id != id
+                    && mind.presence.in_house()
+                    && !actor.hidden
+                    && (snapshot.wary_of(id, mind.id) || snapshot.keep_apart(id, mind.id))
+            })
+            .map(|(_, actor)| actor.destination())
+            .collect()
+    }
+
+    /// Whether `index` is doing something of its own beside somebody it is shy of or keeps apart
+    /// from, who has come and settled close by: time to be somewhere else.
+    fn crowded(&self, snapshot: &HomeSnapshot, index: usize) -> bool {
+        let at = self.actors[index].pos;
+        let id = self.minds[index].id;
+        self.minds.iter().zip(&self.actors).any(|(mind, actor)| {
+            mind.id != id
+                && mind.presence.in_house()
+                && !actor.hidden
+                && !actor.walking()
+                && (snapshot.wary_of(id, mind.id) || snapshot.keep_apart(id, mind.id))
+                && (actor.pos.0 - at.0).powi(2) + (actor.pos.1 - at.1).powi(2) < CROWDED.powi(2)
+        })
     }
 
     /// Whether the find an act is about is being worn by somebody else just now.
