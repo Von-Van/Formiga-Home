@@ -107,7 +107,7 @@ impl Life {
             let character = &resident.character;
             let bond = household.bond(resident.id, visitor);
             let answer = if character.kind == TemperamentKind::Sweetheart
-                || bond.close()
+                || household.close(resident.id, visitor)
                 || character.axes.social > 0.7
             {
                 Some(Act::Greet(visitor))
