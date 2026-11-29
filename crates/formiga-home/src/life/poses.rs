@@ -3,6 +3,7 @@
 use super::{Act, Dice, is_precious};
 use crate::actor::Pose;
 use crate::art::cues::Cue;
+use crate::feelings::Standings;
 use crate::household::{Household, Id, Resident};
 use formiga_art::ExpressionKind;
 use formiga_core::talk::{Saying, TalkStyle as S, TalkTopic as T};
@@ -20,8 +21,20 @@ pub(super) fn joining_pose(
     let character = &resident.character;
     let bond = household.bond(resident.id, leader);
     let warm = bond.warmth >= Band::Medium || household.family(resident.id, leader);
+    let snapshot = &household.snapshot;
     // Whoever joins in answers what the leader said, a moment after it is said.
     match act {
+        // A wary one answers a hello from behind its paws.
+        Act::Greet(_) if snapshot.wary_of(resident.id, leader) => {
+            Pose::new(Gesture::Cover, ExpressionKind::Worried)
+                .answering(Saying::one(S::Thought, T::Dots))
+        }
+        // Rivals make a contest of a game.
+        Act::PlayTogether(_) | Act::PlayWith(..) if snapshot.rivals(resident.id, leader) => {
+            Pose::new(ActionKind::SocialPlay, ExpressionKind::Determined)
+                .with_cue(Cue::Bang)
+                .answering(Saying::one(S::Shout, T::Exclaim))
+        }
         Act::Tease(_) if character.axes.feistiness > 0.55 => Pose::idle(ExpressionKind::Grumpy)
             .with_cue(Cue::Grumble)
             .answering(Saying::one(S::Grumble, T::Storm)),

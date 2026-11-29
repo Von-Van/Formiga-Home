@@ -1870,3 +1870,34 @@ mod review {
         }
     }
 }
+
+#[test]
+fn whoever_is_chosen_says_how_it_stands_with_the_others_in_desktop_s_words() {
+    use formiga_home_contract::{HomeStanding, PairStanding};
+    let dir = scratch("standings");
+    let mut window = Harness::open(&dir);
+    let keeper = window.app.household.keeper().id;
+    let little = window.app.household.residents[1].id;
+    let (keeper_name, little_name) = (window.app.name(keeper), window.app.name(little));
+    let lines = window.app.standings(keeper);
+    assert!(
+        lines.contains(&format!("{keeper_name} and {little_name} are cozy.")),
+        "{lines:?}"
+    );
+    // One-sided, it is worded from whoever feels it, whoever is chosen.
+    let snapshot = &mut window.app.household.snapshot;
+    let (a, b) = (keeper.min(little), keeper.max(little));
+    snapshot
+        .standings
+        .retain(|pair| (pair.a.0, pair.b.0) != (a, b));
+    snapshot.standings.push(PairStanding {
+        a: TravelerId(a),
+        b: TravelerId(b),
+        standing: HomeStanding::ShyOf,
+        felt_by: Some(TravelerId(little)),
+    });
+    let shy = format!("{little_name} is shy of {keeper_name}.");
+    assert_eq!(window.app.standings(keeper).first(), Some(&shy));
+    assert_eq!(window.app.standings(little).first(), Some(&shy));
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -14,6 +14,7 @@ mod catalog;
 mod character;
 mod daylight;
 mod designs;
+mod feelings;
 mod host;
 mod house;
 mod household;
