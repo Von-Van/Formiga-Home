@@ -1899,3 +1899,192 @@ fn something_between_two_keeps_them_from_being_close_however_warm() {
         "squabbling is no closeness"
     );
 }
+
+/// The sample household with the pair `a`, `b` standing as `standing`, as warm as `warmth`.
+fn pair_standing(
+    mut snapshot: formiga_home_contract::HomeSnapshot,
+    a: TravelerId,
+    b: TravelerId,
+    standing: formiga_home_contract::HomeStanding,
+    warmth: Band,
+) -> formiga_home_contract::HomeSnapshot {
+    let (low, high) = (a.min(b), a.max(b));
+    snapshot
+        .standings
+        .retain(|pair| (pair.a, pair.b) != (low, high));
+    snapshot
+        .standings
+        .push(formiga_home_contract::PairStanding {
+            a: low,
+            b: high,
+            standing,
+            felt_by: None,
+        });
+    for pair in &mut snapshot.relationships {
+        if (pair.a, pair.b) == (low, high) {
+            pair.affinity = warmth;
+            pair.avoidance = Band::None;
+        }
+    }
+    snapshot
+}
+
+/// Every clip the keeper and the first visitor show from the house opening until a while after
+/// the keeper has been asked to greet the visitor, once it is in.
+fn greeting_clips(standing: formiga_home_contract::HomeStanding) -> Vec<formiga_art::BodyClip> {
+    let snapshot = sample::snapshot();
+    let (keeper, visitor) = (snapshot.residents[0].id, snapshot.visitors[0].id);
+    let snapshot = pair_standing(snapshot, keeper, visitor, standing, Band::High);
+    let household = Household::new(snapshot).unwrap();
+    let layout = House::of(&show_house::lived_in(&household, "floor.boards", "wall.leafy").rooms);
+    let mut life = Life::new(&household, &layout);
+    let (visitor, mut now) = until_a_visitor_is_in(&mut life, &household, &layout, 0.0);
+    life.ask(keeper.0, Act::Greet(visitor), now);
+    let mut seen = Vec::new();
+    for _ in 0..600 {
+        now = run(&mut life, &household, &layout, now, 0.05);
+        for id in [keeper.0, visitor] {
+            let actor = life.actor(id).unwrap();
+            if !actor.walking() {
+                seen.push(actor.shows(now));
+            }
+        }
+    }
+    seen
+}
+
+#[test]
+fn best_friends_meet_again_with_a_bounce_and_rivals_square_up() {
+    use formiga_home_contract::HomeStanding;
+    let friends = greeting_clips(HomeStanding::BestFriends);
+    for step in [Gesture::Cheer, Gesture::Bop] {
+        assert!(friends.contains(&step.into()), "best friends: no {step:?}");
+    }
+    let rivals = greeting_clips(HomeStanding::Rivals);
+    for step in [Gesture::Strut, Gesture::Crouch] {
+        assert!(rivals.contains(&step.into()), "rivals: no {step:?}");
+    }
+}
+
+#[test]
+fn a_meeting_is_more_than_a_hello_only_after_a_while_apart() {
+    use super::moments::{REUNION_AFTER, SQUARE_UP_AFTER};
+    use formiga_core::BeatKind;
+    use formiga_home_contract::HomeStanding;
+    let snapshot = sample::snapshot();
+    let (keeper, little) = (snapshot.residents[0].id, snapshot.residents[1].id);
+    for (standing, after, kind) in [
+        (HomeStanding::BestFriends, REUNION_AFTER, BeatKind::Reunion),
+        (HomeStanding::Rivals, SQUARE_UP_AFTER, BeatKind::SquareUp),
+    ] {
+        let snapshot = pair_standing(snapshot.clone(), keeper, little, standing, Band::High);
+        let household = Household::new(snapshot).unwrap();
+        let layout =
+            House::of(&show_house::lived_in(&household, "floor.boards", "wall.leafy").rooms);
+        let mut life = Life::new(&household, &layout);
+        // Together when the house opened.
+        assert_eq!(life.meeting(&household, keeper.0, little.0, 10.0), None);
+        assert_eq!(
+            life.meeting(&household, little.0, keeper.0, after),
+            Some(kind)
+        );
+        life.met(keeper.0, little.0, after);
+        assert_eq!(
+            life.meeting(&household, keeper.0, little.0, after + 10.0),
+            None
+        );
+    }
+    let snapshot = pair_standing(snapshot, keeper, little, HomeStanding::Cozy, Band::High);
+    let household = Household::new(snapshot).unwrap();
+    let layout = House::of(&show_house::lived_in(&household, "floor.boards", "wall.leafy").rooms);
+    let life = Life::new(&household, &layout);
+    assert_eq!(life.meeting(&household, keeper.0, little.0, 10_000.0), None);
+}
+
+/// The sample household with the keeper close to its little one and as `kind` by temperament,
+/// and the first visitor in the house: who teases, who is teased, and who stands by.
+fn standing_by(kind: TemperamentKind, traits: &[Trait]) -> (Household, House, Life, Id, Id, Id) {
+    use formiga_home_contract::HomeStanding;
+    let mut snapshot = sample::snapshot();
+    let (keeper, little, visitor) = (
+        snapshot.residents[0].id,
+        snapshot.residents[1].id,
+        snapshot.visitors[0].id,
+    );
+    snapshot.residents[0].character.temperament = kind.into();
+    snapshot.residents[0].character.trait_ids = traits.to_vec();
+    let snapshot = pair_standing(
+        snapshot,
+        keeper,
+        little,
+        HomeStanding::BestFriends,
+        Band::High,
+    );
+    let snapshot = pair_standing(snapshot, keeper, visitor, HomeStanding::Polite, Band::Low);
+    let household = Household::new(snapshot).unwrap();
+    let layout = House::of(&show_house::lived_in(&household, "floor.boards", "wall.leafy").rooms);
+    let life = Life::new(&household, &layout);
+    (household, layout, life, keeper.0, little.0, visitor.0)
+}
+
+/// Whatever the keeper is up to, it is stood in the middle of the floor beside the others, free.
+fn free_and_beside(life: &mut Life, keeper: Id, others: &[Id], now: f32) {
+    for id in std::iter::once(keeper).chain(others.iter().copied()) {
+        let index = life.index(id).unwrap();
+        life.end(index, now, false);
+        life.minds[index].presence = Presence::Home;
+        let actor = &mut life.actors[index];
+        actor.hidden = false;
+        actor.get_down();
+        actor.stop();
+    }
+}
+
+#[test]
+fn a_friend_standing_by_takes_the_part_of_one_who_is_teased() {
+    for (kind, step) in [
+        (TemperamentKind::Guardian, Gesture::Stomp),
+        (TemperamentKind::Sweetheart, Gesture::Tend),
+    ] {
+        let (household, layout, mut life, keeper, little, visitor) = standing_by(kind, &[]);
+        let mut shown = false;
+        for attempt in 0..12 {
+            let now = attempt as f32;
+            free_and_beside(&mut life, keeper, &[little, visitor], now);
+            life.step_in(&household, &layout, visitor, little, now);
+            let pose = life.actor(keeper).unwrap().pose;
+            if pose.then.is_some_and(|then| then.clip == step.into()) {
+                shown = true;
+                break;
+            }
+        }
+        assert!(shown, "a {kind:?} never went on to {step:?}");
+    }
+}
+
+#[test]
+fn a_jealous_one_huffs_at_its_best_friend_s_other_company() {
+    let (household, layout, mut life, keeper, little, visitor) =
+        standing_by(TemperamentKind::Sweetheart, &[Trait::Jealous]);
+    assert!(household.keeper().character.jealous);
+    let mut huffed = false;
+    for attempt in 0..30 {
+        let now = attempt as f32;
+        free_and_beside(&mut life, keeper, &[little, visitor], now);
+        life.envy(&household, &layout, little, visitor, now);
+        if life.actor(keeper).unwrap().pose.clip == Gesture::Huff.into() {
+            huffed = true;
+            break;
+        }
+    }
+    assert!(huffed, "never huffed");
+    // One who is not jealous by nature lets them play.
+    let (household, layout, mut life, keeper, little, visitor) =
+        standing_by(TemperamentKind::Sweetheart, &[]);
+    for attempt in 0..30 {
+        let now = attempt as f32;
+        free_and_beside(&mut life, keeper, &[little, visitor], now);
+        life.envy(&household, &layout, little, visitor, now);
+        assert_ne!(life.actor(keeper).unwrap().pose.clip, Gesture::Huff.into());
+    }
+}
